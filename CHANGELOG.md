@@ -10,4 +10,5 @@
 - Readable debug log: configuration summary, forecast received with next update, connectivity and recovery - no request URLs or API keys.
 - Measurement groups on par with the OpenWeather and SquidSailing plugins, incl. storm indices, snow depth and marine data (waves, current, water temperature).
 - Optional current conditions on `environment.outside.*`.
+- Forecast series endpoint `/plugins/openmeteo-signalk/forecast` (OpenAPI): one measurement up to 48 hours ahead in 15 minute or hourly steps for the vessel position and model of the plugin, cached for 15 minutes - used by the barograph app for its forecast trace.
 - SignalK Plugin CI and automated tests.

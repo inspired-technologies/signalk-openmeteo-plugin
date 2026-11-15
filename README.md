@@ -49,6 +49,17 @@ The plugin publishes, depending on the selected measurements:
 
 All values follow the SignalK units (K, Pa, ratio, m/s, rad, m) - precipitation is published in mm/h (mm for sums), as in the OpenWeather plugin. Meta data incl. units, description and a timeout is published at start.
 
+### Forecast series endpoint
+`GET /plugins/openmeteo-signalk/forecast?measure=pressure&hours=3&resolution=15m` returns the values of one measurement from now on - eg. for the forecast trace of the barograph app:
+
+| Parameter | Values |
+|---|---|
+| `measure` | path below `environment.forecast`, eg. `pressure`, `temperature`, `wind.speed`, `wind.gust`, `precipitation.rain` (all numeric measurements, whether selected for publishing or not) |
+| `hours` | 1-48 hours ahead, default 3 |
+| `resolution` | `15m` (native for DWD ICON-D2 and NOAA HRRR regions, interpolated from hourly data elsewhere) or `1h`, default `15m` |
+
+The series always applies to the vessel position, station elevation and first model of the running plugin; the response names the `$source` of the published values (eg. to select the past forecasts in a history), units and time step, values are `[time in ms, value]` in SignalK units. Clients that need other positions or models use the Open-Meteo API directly. Open-Meteo responses are cached for 15 minutes, so several viewers share one request. The endpoint is described under *Documentation → OpenAPI* of the server; it is readable by every logged-in user on SignalK Server 2.31 and later, by administrators only on earlier versions.
+
 ### Sources
 Values are published with the `$source` `openmeteo-signalk.<model>` (marine data: `openmeteo-signalk.marine`), so the model a value is based on is always visible. With a second model both models publish on the same paths, each with its own `$source` (e.g. `openmeteo-signalk.icon_seamless` and `openmeteo-signalk.ecmwf_ifs025`). A model only publishes the values it provides - e.g. ECMWF provides no visibility.
 
