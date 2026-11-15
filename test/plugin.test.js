@@ -151,3 +151,39 @@ describe('source priority', () => {
     assert.deepEqual(app.errors, []);
   });
 });
+
+describe('forecast endpoint', () => {
+  function createRouter() {
+    const routes = {};
+    const router = { get: (path, handler) => { routes[path] = handler; } };
+    router.access = (level) => { router.level = level; return router; };
+    return { router, routes };
+  }
+  async function call(handler, query) {
+    const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+    await handler({ query }, res);
+    return res;
+  }
+
+  it('is readonly, documented and reports a stopped plugin and invalid requests', async () => {
+    const plugin = pluginFactory(createApp());
+    const { router, routes } = createRouter();
+    plugin.registerWithRouter(router);
+    assert.equal(router.level, 'readonly');
+    assert.ok(plugin.getOpenApi().paths['/forecast']);
+    assert.equal((await call(routes['/forecast'], { measure: 'pressure' })).statusCode, 503);
+    plugin.start({});
+    const invalid = await call(routes['/forecast'], { measure: 'nothing' });
+    assert.equal(invalid.statusCode, 400);
+    assert.match(invalid.body.message, /unknown measure/);
+    assert.equal((await call(routes['/forecast'], { measure: 'pressure' })).statusCode, 503); // no position
+    plugin.stop();
+  });
+
+  it('registers the route on servers before 2.31 (no access levels)', () => {
+    const plugin = pluginFactory(createApp());
+    const routes = {};
+    plugin.registerWithRouter({ get: (path, handler) => { routes[path] = handler; } });
+    assert.equal(typeof routes['/forecast'], 'function');
+  });
+});

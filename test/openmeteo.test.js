@@ -517,3 +517,92 @@ describe('source priority', () => {
     assert.deepEqual(om.rankModels(marine, ID, [A, B]), [...marine, { id: ID, sources: [A, B] }]);
   });
 });
+
+// Synthetic 15 minute response, starting at the quarter hour before <now>.
+function minutelyResponse({ now = Date.now(), steps = 14 } = {}) {
+  const start = Math.floor(now / 1000 / 900) * 900 - 900;
+  const time = Array.from({ length: steps }, (_, i) => start + i * 900);
+  return {
+    minutely_15_units: { time: 'unixtime', surface_pressure: 'hPa', rain: 'mm', showers: 'mm' },
+    minutely_15: {
+      time,
+      surface_pressure: time.map((_, i) => 1002.8 - i * 0.1),
+      rain: time.map(() => 0.2),
+      showers: time.map(() => 0.05),
+    },
+  };
+}
+
+describe('forecast series', () => {
+  const NOW = Date.UTC(2026, 10, 15, 12, 5);
+
+  it('validates measure, hours and resolution', () => {
+    assert.throws(() => om.seriesRequest('weather', 3), { httpStatus: 400 });
+    assert.throws(() => om.seriesRequest('unknown', 3), /one of temperature/);
+    assert.throws(() => om.seriesRequest('pressure', 49), { httpStatus: 400 });
+    assert.throws(() => om.seriesRequest('pressure', 'x'), { httpStatus: 400 });
+    assert.throws(() => om.seriesRequest('pressure', 3, '1m'), { httpStatus: 400 });
+    const r = om.seriesRequest('pressure');
+    assert.equal(r.hours, om.SERIES.hours.default);
+    assert.equal(r.name, '15m');
+    assert.ok(!om.seriesMeasures().includes('description'));
+  });
+
+  it('requests one measurement for the plugin position, elevation and primary model', () => {
+    const config = om.normalizeOptions({ model: 'icon_d2', model2: 'gfs_seamless', apikey: 'k' });
+    const url = new URL(om.buildSeriesUrl(config, { latitude: 54.3216, longitude: 10.1349 }, 12.4, om.seriesRequest('pressure', 3, '15m')));
+    assert.equal(url.searchParams.get('minutely_15'), 'surface_pressure');
+    assert.equal(url.searchParams.get('forecast_minutely_15'), '13');
+    assert.equal(url.searchParams.get('models'), 'icon_d2');
+    assert.equal(url.searchParams.get('latitude'), '54.32');
+    assert.equal(url.searchParams.get('elevation'), '12');
+    assert.equal(url.hostname, 'customer-api.open-meteo.com');
+    const hourly = new URL(om.buildSeriesUrl(config, POSITION, null, om.seriesRequest('wind.speed', 48, '1h')));
+    assert.equal(hourly.searchParams.get('hourly'), 'wind_speed_10m');
+    assert.equal(hourly.searchParams.get('forecast_hours'), '49');
+    assert.equal(hourly.searchParams.get('elevation'), null);
+  });
+
+  it('converts the values from the step containing now up to the hours ahead', () => {
+    const data = minutelyResponse({ now: NOW });
+    const points = om.seriesValues(data, om.seriesRequest('pressure', 3), NOW);
+    assert.equal(points[0][0], Date.UTC(2026, 10, 15, 12, 0));
+    assert.equal(points.at(-1)[0], Date.UTC(2026, 10, 15, 15, 0));
+    assert.equal(points.length, 13);
+    assert.ok(close(points[0][1], 100270));
+    // 15 minute sums to mm/h
+    const rain = om.seriesValues(data, om.seriesRequest('precipitation.rain', 1), NOW);
+    assert.ok(close(rain[0][1], 1));
+  });
+
+  it('serves the series of the running plugin and shares one request per 15 minutes', async () => {
+    const host = createHost(() => jsonResponse(minutelyResponse()));
+    const service = new om.OpenMeteo(host);
+    await assert.rejects(service.series('pressure', 3), { httpStatus: 503 });
+    service.start({ model: 'ecmwf_ifs', model2: 'icon_eu' });
+    await assert.rejects(service.series('pressure', 3), /no vessel position/);
+    service.position = POSITION;
+    const [a, b] = await Promise.all([service.series('pressure', 3), service.series('pressure', 3)]);
+    assert.equal(host.urls.length, 1);
+    assert.equal(a.source, 'openmeteo-signalk.ecmwf_ifs');
+    assert.equal(a.path, 'environment.forecast.pressure');
+    assert.equal(a.units, 'Pa');
+    assert.equal(a.resolution, 900);
+    assert.deepEqual(a.data, b.data);
+    await service.series('pressure', 3, '15m', Date.now() + 16 * 60 * 1000);
+    assert.equal(host.urls.length, 2);
+    service.stop();
+  });
+
+  it('does not cache failed requests', async () => {
+    let calls = 0;
+    const host = createHost(() => (++calls === 1 ? jsonResponse({ error: true, reason: 'limit' }, 429) : jsonResponse(minutelyResponse())));
+    const service = new om.OpenMeteo(host);
+    service.start({});
+    service.position = POSITION;
+    await assert.rejects(service.series('pressure', 3), (e) => e.httpStatus === undefined && /rate limit/.test(e.message));
+    const result = await service.series('pressure', 3);
+    assert.ok(result.data.length > 0);
+    service.stop();
+  });
+});
