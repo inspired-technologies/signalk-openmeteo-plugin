@@ -15,6 +15,7 @@
 'use strict'
 const log = require('debug')('openmeteo-signalk')
 const { OpenMeteo, MODELS, GROUPS, DEFAULTS, LIMITS, rankModels } = require('./openmeteo')
+const openApi = require('./openApi.json')
 
 const PLUGIN_ID = 'openmeteo-signalk'
 
@@ -80,6 +81,29 @@ module.exports = function (app) {
         forecast = null
         log('Plugin stopped.')
     }
+
+    // Forecast series of one measurement, eg. for the barograph app:
+    // GET /plugins/openmeteo-signalk/forecast?measure=pressure&hours=3&resolution=15m
+    // Position, elevation and model are those of the running plugin.
+    plugin.registerWithRouter = function (router) {
+        // any logged-in user may read (server >= 2.31), older servers keep plugin routes admin only
+        const readonly = typeof router.access === 'function' ? router.access('readonly') : router
+        readonly.get('/forecast', async (req, res) => {
+            if (!forecast) {
+                res.status(503).json({ message: 'Open-Meteo plugin not running' })
+                return
+            }
+            try {
+                res.json(await forecast.series(req.query.measure, req.query.hours, req.query.resolution))
+            } catch (e) {
+                log(`Forecast series not available: ${e.message}`)
+                // Open-Meteo errors (rate limit, API key, ...) are not the client's - 502 with the reason
+                res.status(e.httpStatus || 502).json({ message: e.message })
+            }
+        })
+    }
+
+    plugin.getOpenApi = () => openApi
 
     plugin.schema = {
         type: 'object',

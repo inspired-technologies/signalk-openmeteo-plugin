@@ -1,0 +1,88 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Open-Meteo Forecast",
+    "version": "0.1.0",
+    "description": "Forecast series of one measurement from now on, for the vessel position, station elevation and primary weather model of the running plugin - eg. the forecast trace of the barograph app. Other positions or models: use the Open-Meteo API directly. Readable by every logged-in user on Signal K Server 2.31 and later, by administrators only on earlier versions. Weather data by Open-Meteo.com (CC BY 4.0)."
+  },
+  "servers": [
+    {
+      "url": "/plugins/openmeteo-signalk"
+    }
+  ],
+  "paths": {
+    "/forecast": {
+      "get": {
+        "summary": "Forecast series",
+        "description": "Values of one measurement in Signal K units from the step containing now up to the given hours ahead. Responses of Open-Meteo are cached for 15 minutes.",
+        "parameters": [
+          {
+            "name": "measure",
+            "in": "query",
+            "required": true,
+            "description": "Measurement - the path below environment.forecast",
+            "schema": {
+              "type": "string",
+              "enum": ["temperature", "temperature.feelslike", "temperature.dewpoint", "relativeHumidity", "pressure", "wind.speed", "wind.direction", "wind.gust", "precipitation.probability", "precipitation.rain", "precipitation.snow", "weather.clouds", "weather.visibility", "weather.uvindex", "weather.code", "storm.energy", "storm.index", "snow"],
+              "example": "pressure"
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "description": "Hours ahead (1-48)",
+            "schema": { "type": "number", "default": 3, "minimum": 1, "maximum": 48 }
+          },
+          {
+            "name": "resolution",
+            "in": "query",
+            "description": "Time step - 15 minutes (native for DWD ICON-D2 and NOAA HRRR regions, interpolated from hourly data elsewhere) or one hour",
+            "schema": { "type": "string", "enum": ["15m", "1h"], "default": "15m" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Forecast series",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Series" }
+              }
+            }
+          },
+          "400": { "description": "Invalid measure, hours or resolution", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "502": { "description": "Open-Meteo not reachable or request rejected (rate limit, API key)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "503": { "description": "Plugin not running or no vessel position yet", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Series": {
+        "type": "object",
+        "properties": {
+          "measure": { "type": "string", "example": "pressure" },
+          "path": { "type": "string", "description": "Signal K path the plugin publishes the measurement on", "example": "environment.forecast.pressure" },
+          "units": { "type": "string", "description": "Signal K units of the values", "example": "Pa" },
+          "source": { "type": "string", "description": "$source of the published values - eg. to select them in a history", "example": "openmeteo-signalk.best_match" },
+          "model": { "type": "string", "example": "best_match" },
+          "hours": { "type": "number", "example": 3 },
+          "resolution": { "type": "number", "description": "time step in seconds", "example": 900 },
+          "generated": { "type": "string", "format": "date-time", "description": "time of the Open-Meteo request" },
+          "data": {
+            "type": "array",
+            "description": "[time in ms, value]",
+            "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+            "example": [[1794736800000, 100280], [1794737700000, 100260]]
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}

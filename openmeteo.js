@@ -480,6 +480,80 @@ function marineValues(data, config, now) {
     return values
 }
 
+// ── Forecast series (plugin endpoint) ────────────────────────────────────────
+// Timeseries of one measurement from now on - always for the vessel position,
+// station elevation and primary model of the running plugin. Clients that need
+// other positions or models use the Open-Meteo API directly.
+const SERIES = {
+    hours: { min: 1, max: 48, default: 3 },
+    cache: 15 * ONE_MINUTE,         // per request - several viewers share one Open-Meteo request
+    cacheSize: 32,
+    resolutions: {
+        '15m': { block: 'minutely_15', seconds: 15 * 60, count: 'forecast_minutely_15' },
+        '1h': { block: 'hourly', seconds: 60 * 60, count: 'forecast_hours' },
+    },
+    resolution: '15m',
+}
+const TEXT_MEASURES = ['weather', 'description', 'weather.icon']
+
+function seriesMeasures() {
+    return MEASURES.filter(d => !TEXT_MEASURES.includes(d.path)).map(d => d.path)
+}
+
+// error of the endpoint itself - status goes to the client, Open-Meteo failures become 502
+function invalid(message, status = 400) {
+    return Object.assign(new Error(message), { httpStatus: status })
+}
+
+// validated request parameters
+function seriesRequest(measure, hours, resolution) {
+    const definition = MEASURES.find(d => d.path === measure && !TEXT_MEASURES.includes(d.path))
+    if (!definition)
+        throw invalid(`unknown measure '${measure}' - one of ${seriesMeasures().join(', ')}`)
+    const h = hours === undefined || hours === '' ? SERIES.hours.default : Number(hours)
+    if (!Number.isFinite(h) || h < SERIES.hours.min || h > SERIES.hours.max)
+        throw invalid(`hours must be ${SERIES.hours.min}-${SERIES.hours.max}`)
+    const name = resolution === undefined || resolution === '' ? SERIES.resolution : String(resolution)
+    if (!SERIES.resolutions[name])
+        throw invalid(`resolution must be one of ${Object.keys(SERIES.resolutions).join(', ')}`)
+    return { definition, hours: Math.ceil(h), name, resolution: SERIES.resolutions[name] }
+}
+
+// position rounded to ~1 km (below the grid size of the models) - a moving vessel keeps hitting the cache
+function buildSeriesUrl(config, position, altitude, request) {
+    const { definition, hours, resolution } = request
+    const params = new URLSearchParams({
+        latitude: position.latitude.toFixed(2),
+        longitude: position.longitude.toFixed(2),
+        models: config.models[0],
+        [resolution.block]: definition.api.join(','),
+        // one step more: the step containing <now> is included
+        [resolution.count]: String(Math.ceil(hours * 3600 / resolution.seconds) + 1),
+        timeformat: 'unixtime',
+        wind_speed_unit: 'ms',
+        cell_selection: config.cellSelection,
+    })
+    if (typeof altitude === 'number' && !Number.isNaN(altitude)) params.set('elevation', altitude.toFixed(0))
+    if (config.apikey) params.set('apikey', config.apikey)
+    return `${config.apikey ? ENDPOINTS.forecast.commercial : ENDPOINTS.forecast.free}?${params}`
+}
+
+// [[ms, value]] in SignalK units from the step containing <now> up to <hours> ahead
+function seriesValues(data, request, now) {
+    const { definition, hours, resolution } = request
+    const times = (data[resolution.block] && data[resolution.block].time) || []
+    const end = now + hours * ONE_HOUR
+    const ctx = { interval: resolution.seconds }    // sums of a 15 min step to mm/h
+    const points = []
+    times.forEach((t, i) => {
+        const time = t * 1000
+        if (time + resolution.seconds * 1000 <= now || time > end) return
+        const value = evaluate(definition, createRow(data, resolution.block, i), ctx)
+        if (!isMissing(value)) points.push([time, value])
+    })
+    return points
+}
+
 // Meta for every path the configuration can publish.
 function buildMeta(config) {
     const entries = [{ path: PATH_FORECAST_TIME, units: '', description: 'Time the forecast values are valid for' }]
@@ -537,6 +611,7 @@ class OpenMeteo {
         this.lastError = null
         this.failures = 0
         this.pending = null
+        this.seriesCache = new Map()
     }
 
     /** $source labels of the models, in configured order. */
@@ -690,6 +765,43 @@ class OpenMeteo {
         }
     }
 
+    /**
+     * Forecast series of one measurement for the plugin endpoint - position, elevation and
+     * model of the running plugin. Rejects with httpStatus 400 / 503 for the client,
+     * Open-Meteo failures (RequestError) are reported as 502 by the endpoint.
+     */
+    async series(measure, hours, resolution, now = Date.now()) {
+        const request = seriesRequest(measure, hours, resolution)
+        if (!this.config) throw invalid('Open-Meteo plugin not running', 503)
+        if (!this.position) throw invalid(`no vessel position (${NAV_POSITION}) yet`, 503)
+        const model = this.config.models[0]
+        const url = buildSeriesUrl(this.config, this.position, this.altitude, request)
+
+        this.seriesCache.forEach((entry, key) => { if (entry.expires <= now) this.seriesCache.delete(key) })
+        let entry = this.seriesCache.get(url)
+        if (!entry) {
+            // the pending request is cached as well - simultaneous viewers share it
+            entry = { expires: now + SERIES.cache, fetched: now, data: this.request(url) }
+            entry.data.catch(() => this.seriesCache.delete(url))
+            if (this.seriesCache.size >= SERIES.cacheSize) this.seriesCache.delete(this.seriesCache.keys().next().value)
+            this.seriesCache.set(url, entry)
+        }
+        const data = await entry.data
+        const points = seriesValues(data, request, now)
+        log(`Forecast series ${request.definition.path} ${request.hours} h / ${request.name}: ${points.length} value(s)`)
+        return {
+            measure: request.definition.path,
+            path: PATH_FORECAST + request.definition.path,
+            units: request.definition.units,
+            source: `${this.host.id}.${model}`,
+            model,
+            hours: request.hours,
+            resolution: request.resolution.seconds,
+            generated: new Date(entry.fetched).toISOString(),
+            data: points,
+        }
+    }
+
     async request(url) {
         let response
         try {
@@ -726,6 +838,11 @@ module.exports = {
     normalizeOptions,
     buildForecastUrl,
     buildMarineUrl,
+    buildSeriesUrl,
+    seriesRequest,
+    seriesValues,
+    seriesMeasures,
+    SERIES,
     forecastValues,
     marineValues,
     buildMeta,
