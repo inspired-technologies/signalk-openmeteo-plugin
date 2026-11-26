@@ -26,7 +26,8 @@
     "node": ">=20"
   },
   "signalk": {
-    "displayName": "Open-Meteo Forecast"
+    "displayName": "Open-Meteo Forecast",
+    "appIcon": "./img/logo.png"
   },
   "dependencies": {
     "debug": "^4.4.3"
