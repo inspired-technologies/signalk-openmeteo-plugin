@@ -12,3 +12,4 @@
 - Optional current conditions on `environment.outside.*`.
 - Forecast series endpoint `/plugins/openmeteo-signalk/forecast` (OpenAPI): one measurement up to 48 hours ahead in 15 minute or hourly steps for the vessel position and model of the plugin, cached for 15 minutes - used by the barograph app for its forecast trace.
 - SignalK Plugin CI and automated tests.
+- Plugin logo, shown in the App Store of the SignalK server (`signalk.appIcon`).
