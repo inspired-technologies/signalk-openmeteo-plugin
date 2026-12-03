@@ -1,6 +1,6 @@
 {
   "name": "openmeteo-signalk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SignalK plugin publishing current conditions & forecast from the Open-Meteo weather service",
   "main": "index.js",
   "scripts": {
