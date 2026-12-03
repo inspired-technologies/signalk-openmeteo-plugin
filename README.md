@@ -1,6 +1,8 @@
 # signalk-openmeteo-plugin
 SignalK Plugin to inject current conditions and forecast data from the __[Open-Meteo](https://open-meteo.com/)__ weather service - with a choice of weather models from national weather services (ECMWF, DWD ICON, NOAA GFS, Météo-France, UK Met Office, ...).
 
+> **Replaces `squid-sailing-signalk`** - squid-sailing-signalk is archived and replaced by openmeteo-signalk with new configuration options. Settings are not migrated: configure this plugin anew and disable or uninstall squid-sailing-signalk.
+
 ## Install & Use
 Install the plugin through the SignalK App Store. After installation 'Activate' it through the SignalK Plugin Config interface and select:
 - **Weather model** (required) - `best_match` lets Open-Meteo combine the most suitable models for your location, or pick a specific model

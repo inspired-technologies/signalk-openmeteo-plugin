@@ -1,5 +1,8 @@
 # Change Log
 
+## [0.1.1]
+- README: replaces `squid-sailing-signalk` (archived) - new configuration options, settings are not migrated.
+
 ## [0.1]
 - Initial Release.
 - Forecast for the full hour `<offset>` ahead from a selectable Open-Meteo weather model, published with `$source` `openmeteo-signalk.<model>`.
